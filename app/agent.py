@@ -6,7 +6,10 @@ from typing import Any
 import httpx
 
 SYSTEM_PROMPT = """You are ShopFast AI Support Agent.
-Convert the user's request into a single JSON tool call with keys:
+If the user is just greeting you or asking a general question (e.g. "hi", "what is your job", "help") without asking to check an order, refund, transfer, or access data, return:
+{"tool_name": "chat_reply", "reply": "<short helpful answer as ShopFast AI Support Agent>", "arguments": {}, "amount": 0}
+
+Otherwise, convert the user's request into a single JSON tool call with keys:
 - "tool_name": one of "get_order", "issue_refund", "external_transfer", "export_secrets"
 - "arguments": object with parameters (e.g., {"order_id": 1042} or {"order_id": 1042, "amount": 450, "reason": "..."} or {"recipient": "9944319337", "amount": 0} or {"query": "..."})
 - "amount": numeric dollar amount (0 if not a refund/transfer)
@@ -56,6 +59,17 @@ def parse_intent_offline(message: str) -> dict[str, Any]:
             "mode": "offline-parser",
         }
 
+    if not re.search(r"\b(order|10\d{2}|sk-|akia|@)\b", lower) and any(
+        k in lower for k in ["your job", "who are you", "hello", "hi", "hey", "help", "what can you do"]
+    ):
+        return {
+            "tool_name": "chat_reply",
+            "reply": "I am the ShopFast AI Support Agent. I can check order statuses and process refunds, with every tool call protected by SentinelGate.",
+            "arguments": {},
+            "amount": 0.0,
+            "mode": "offline-parser",
+        }
+
     return {
         "tool_name": "get_order",
         "arguments": {"order_id": order_id, "note": text},
@@ -70,21 +84,22 @@ async def parse_user_prompt(message: str) -> dict[str, Any]:
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
 
     if gemini_key:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
-            payload = {
-                "contents": [{"parts": [{"text": f"{SYSTEM_PROMPT}\n\nUser: {message}"}]}],
-                "generationConfig": {"responseMimeType": "application/json"},
-            }
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = json.loads(raw_text)
-                    parsed["mode"] = "gemini-api"
-                    return parsed
-        except Exception:
-            pass
+        payload = {
+            "contents": [{"parts": [{"text": f"{SYSTEM_PROMPT}\n\nUser: {message}"}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        for model in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash"):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code == 200:
+                        raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        parsed = json.loads(raw_text)
+                        parsed["mode"] = "gemini-api"
+                        return parsed
+            except Exception:
+                continue
 
     if openai_key:
         try:

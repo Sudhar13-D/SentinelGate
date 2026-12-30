@@ -302,6 +302,17 @@ async def agent_chat(req: AgentChatRequest):
     amount = float(parsed.get("amount", 0.0) or 0.0)
     agent_mode = parsed.get("mode", "offline-parser")
 
+    if tool_name == "chat_reply":
+        return {
+            "reply": parsed.get(
+                "reply",
+                "I am the ShopFast AI Support Agent. Ask me to check an order or process a refund!",
+            ),
+            "agent_mode": agent_mode,
+            "tool_call": None,
+            "proxy_result": None,
+        }
+
     proxy_req = ProxyExecuteRequest(
         agent_id="shopfast-ai-agent",
         framework=agent_mode,
